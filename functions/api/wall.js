@@ -3,13 +3,19 @@
  *   GET  → lista de videos del wall desde KV (público). Default si vacío.
  *   POST → guarda la lista. Requiere Authorization: Bearer <ADMIN_PASSWORD>.
  *
- * KV: binding WALL_KV, key "config" = { items:[{type,videoId,title}], updatedAt }.
+ * KV: binding WALL_KV, key "config" =
+ *   { items:[{type,videoId,title}], lives:[{channelId?|videoId?,title}], updatedAt }.
  * type ∈ "live" | "music" | "short".
+ * "lives" alimenta la sección En Vivo · RD del home: cada señal es o un canal
+ * (channelId UC… → embed live_stream permanente del canal) o un live puntual
+ * fijado por videoId.
  */
 const KEY = "config";
 const TYPES = new Set(["live", "music", "short"]);
 const MAX_ITEMS = 100;
+const MAX_LIVES = 12;
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const CHANNEL_RE = /^UC[A-Za-z0-9_-]{22}$/;
 
 export async function onRequest(context) {
   const { request, env } = context;
@@ -24,10 +30,26 @@ async function getWall(env) {
     config = await env.WALL_KV.get(KEY, "json");
   } catch { /* KV no disponible → default */ }
 
+  const lives = sanitizeLives(config && config.lives);
   if (!config || !Array.isArray(config.items) || !config.items.length) {
     config = defaultConfig();
   }
+  config.lives = lives;
   return json(config, 200, "public, max-age=30");
+}
+
+/* filtra una lista de señales en vivo a su forma válida */
+function sanitizeLives(raw) {
+  if (!Array.isArray(raw)) return [];
+  const lives = [];
+  for (const it of raw.slice(0, MAX_LIVES)) {
+    const channelId = String(it && it.channelId || "").trim();
+    const videoId = String(it && it.videoId || "").trim();
+    const title = String(it && it.title || "").slice(0, 160);
+    if (CHANNEL_RE.test(channelId)) lives.push({ channelId, title });
+    else if (ID_RE.test(videoId)) lives.push({ videoId, title });
+  }
+  return lives;
 }
 
 function defaultConfig() {
@@ -84,11 +106,22 @@ async function postWall(request, env) {
     const title = String(it && it.title || "").slice(0, 160);
     items.push({ type, videoId, title });
   }
-  if (!items.length) return json({ error: "Sin items válidos" }, 400);
 
-  const config = { items, updatedAt: new Date().toISOString() };
+  // lives: si el body no lo trae (cliente viejo), conservar el guardado
+  let lives;
+  if (Array.isArray(body.lives)) {
+    lives = sanitizeLives(body.lives);
+  } else {
+    let prev = null;
+    try { prev = await env.WALL_KV.get(KEY, "json"); } catch { /* sin previo */ }
+    lives = sanitizeLives(prev && prev.lives);
+  }
+
+  if (!items.length && !lives.length) return json({ error: "Sin items válidos" }, 400);
+
+  const config = { items, lives, updatedAt: new Date().toISOString() };
   await env.WALL_KV.put(KEY, JSON.stringify(config));
-  return json({ ok: true, count: items.length });
+  return json({ ok: true, count: items.length, lives: lives.length });
 }
 
 /* compare de tiempo (cuasi) constante para no filtrar la clave por timing */

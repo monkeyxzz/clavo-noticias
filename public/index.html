@@ -131,6 +131,27 @@
     padding: 40px; text-align: center; color: var(--muted); font-size: 15px;
   }
 
+  /* ── En vivo · RD (streaming) ── */
+  #live-grid {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  }
+  .live-cell { margin: 0; }
+  .live-cell .frame {
+    position: relative; aspect-ratio: 16 / 9; background: #000;
+    border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  }
+  .live-cell .frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .live-cell figcaption {
+    font-size: 13px; color: var(--muted); padding: 8px 2px 0; line-height: 1.4;
+  }
+  .live-dot {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: #ff5252; margin-right: 7px; vertical-align: 1px;
+    animation: pulse 1.6s infinite;
+  }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
   /* ── Controles del wall ── */
   .wall-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
   .wall-controls .status { font-size: 12px; color: var(--muted); margin-left: auto; }
@@ -151,7 +172,7 @@
   .cell.short { aspect-ratio: 9 / 16; }
   .cell.video { aspect-ratio: 16 / 9; }
   .cell iframe { width: 100%; height: 100%; border: 0; display: block; }
-  .cell .badge {
+  .cell .badge, .live-cell .badge {
     position: absolute; top: 4px; left: 4px; z-index: 2; font-size: 10px; font-weight: 700;
     letter-spacing: .4px; color: #fff; background: rgba(0,0,0,.6); padding: 2px 7px;
     border-radius: 4px; pointer-events: none;
@@ -196,6 +217,16 @@
       <span class="meta" id="news-meta"></span>
     </div>
     <div id="news-grid"></div>
+  </section>
+
+  <!-- EN VIVO · RD (streaming) -->
+  <section class="block" id="envivo" hidden>
+    <div class="sec-head">
+      <h2><span class="live-dot"></span>En vivo · RD</h2>
+      <span class="rule"></span>
+      <span class="meta" id="live-meta"></span>
+    </div>
+    <div id="live-grid"></div>
   </section>
 
   <!-- VIDEO WALL -->
@@ -307,6 +338,30 @@ const setStatus = (t) => { $("status").textContent = t; };
 
 const TYPE_BADGE = { live: "● EN VIVO", music: "♪", short: "Short" };
 
+/* ── En vivo · RD: señales de streaming (canal o live fijado) desde /api/wall ── */
+function renderLives(lives) {
+  const sec = document.getElementById("envivo");
+  if (!Array.isArray(lives) || !lives.length) { sec.hidden = true; return; }
+  const grid = document.getElementById("live-grid");
+  grid.innerHTML = lives.map((l) => {
+    // channelId → embed permanente del live del canal; videoId → live puntual
+    const src = l.channelId
+      ? `https://www.youtube.com/embed/live_stream?channel=${esc(l.channelId)}&playsinline=1`
+      : `https://www.youtube.com/embed/${esc(l.videoId)}?playsinline=1`;
+    return `<figure class="live-cell">
+        <div class="frame">
+          <span class="badge live">● EN VIVO</span>
+          <iframe src="${src}" title="${esc(l.title || "En vivo · RD")}" loading="lazy"
+                  allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+        </div>
+        ${l.title ? `<figcaption>${esc(l.title)}</figcaption>` : ""}
+      </figure>`;
+  }).join("");
+  document.getElementById("live-meta").textContent =
+    lives.length === 1 ? "1 señal" : `${lives.length} señales`;
+  sec.hidden = false;
+}
+
 async function initWall() {
   setStatus("Cargando videos…");
   let items = [];
@@ -314,6 +369,7 @@ async function initWall() {
     const r = await fetch("/api/wall", { headers: { Accept: "application/json" } });
     const d = await r.json();
     if (Array.isArray(d.items)) items = d.items;
+    renderLives(d.lives);
   } catch (e) { /* default abajo */ }
   if (!items.length) items = [{ type: "short", videoId: "Bis9DRV6obE", title: "#GAS" }];
   ITEMS.push(...items);

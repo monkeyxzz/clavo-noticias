@@ -66,6 +66,11 @@
   .item .ctrls { display:flex; gap:5px; flex:0 0 auto; }
 
   .empty { color:var(--muted); font-size:14px; text-align:center; padding:24px; }
+  .hint { font-size:12px; color:var(--muted); line-height:1.5; margin:12px 0 0; }
+  .hint code { color:var(--gold-dim); }
+  .chthumb { width:74px; height:42px; display:grid; place-items:center; flex:0 0 auto;
+    background:#000; color:var(--live); font-size:10px; font-weight:700;
+    letter-spacing:1px; border-radius:5px; }
 
   .savebar { position:fixed; bottom:0; left:0; right:0; padding:12px 18px;
     background:rgba(11,10,8,.92); backdrop-filter:blur(8px); border-top:1px solid var(--line);
@@ -85,7 +90,7 @@
 
 <div class="wrap">
   <h1>Editar videos del wall</h1>
-  <p class="sub">Agrega lives, videos musicales y shorts. Pega la URL de YouTube, ajusta el tipo y guarda.</p>
+  <p class="sub">Agrega lives, videos musicales y shorts al wall, y canales de streaming RD a la sección En vivo. Pega la URL de YouTube, ajusta y guarda.</p>
 
   <!-- CLAVE -->
   <div class="card">
@@ -131,6 +136,30 @@
     <h2>Videos en el wall (<span id="n">0</span>)</h2>
     <div id="list"></div>
   </div>
+
+  <!-- EN VIVO · RD (streaming) -->
+  <div class="card">
+    <h2>En vivo · streaming RD (<span id="nl">0</span>)</h2>
+    <div class="row">
+      <div class="grow2">
+        <label>URL del canal o del live (@canal, /channel/UC…, /live/…)</label>
+        <input id="liveUrl" type="url" placeholder="https://youtube.com/@ElCanalRD" />
+      </div>
+      <button id="liveResolveBtn" type="button">Resolver</button>
+    </div>
+    <div class="row" style="margin-top:11px;">
+      <div class="grow2">
+        <label>Título</label>
+        <input id="liveTitle" type="text" placeholder="Ej. Radio urbana RD en vivo" />
+      </div>
+      <button id="liveAddBtn" class="gold" type="button">+ Agregar</button>
+    </div>
+    <div id="liveList" style="margin-top:14px;"></div>
+    <p class="hint">Estas señales salen en la sección <b>En vivo · RD</b> del home.
+      Un <b>canal</b> queda fijo: cuando transmita, su live aparece solo (embed
+      <code>live_stream</code> del canal). También puedes fijar un live puntual
+      pegando la URL del video en vivo.</p>
+  </div>
 </div>
 
 <div class="savebar">
@@ -142,7 +171,9 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let items = [];          // {type, videoId, title}
+let lives = [];          // {channelId?|videoId?, title} → sección En vivo · RD
 let pendingVideoId = ""; // del último "Resolver"
+let pendingLive = null;  // {channelId} | {videoId} del último "Resolver" de en vivo
 
 /* ---- helpers ---- */
 function esc(s){ return (s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -230,6 +261,74 @@ $("addBtn").onclick = async () => {
   toast("Agregado", true);
 };
 
+/* ---- en vivo · RD ---- */
+function renderLives(){
+  $("nl").textContent = lives.length;
+  const list = $("liveList");
+  if (!lives.length){ list.innerHTML = `<div class="empty">Sin señales en vivo. Agrega un canal o un live arriba.</div>`; return; }
+  list.innerHTML = lives.map((l,i)=>`
+    <div class="item">
+      ${l.videoId ? `<img src="${thumb(l.videoId)}" alt="" loading="lazy" />` : `<span class="chthumb">LIVE</span>`}
+      <div class="main">
+        <input data-i="${i}" class="l-title" value="${esc(l.title)}" placeholder="Título" />
+        <div class="meta">
+          <span class="badge live">${l.channelId ? "CANAL" : "VIDEO"}</span>
+          <span class="badge">${esc(l.channelId || l.videoId)}</span>
+        </div>
+      </div>
+      <div class="ctrls">
+        <button class="icon" data-lup="${i}" title="Subir">↑</button>
+        <button class="icon" data-ldown="${i}" title="Bajar">↓</button>
+        <button class="icon" data-ldel="${i}" title="Borrar">🗑</button>
+      </div>
+    </div>`).join("");
+}
+$("liveList").addEventListener("input", (e)=>{
+  const t = e.target.closest(".l-title"); if (t) lives[+t.dataset.i].title = t.value;
+});
+$("liveList").addEventListener("click", (e)=>{
+  const up=e.target.closest("[data-lup]"), dn=e.target.closest("[data-ldown]"), del=e.target.closest("[data-ldel]");
+  if (up){ const i=+up.dataset.lup; if(i>0){ [lives[i-1],lives[i]]=[lives[i],lives[i-1]]; renderLives(); } }
+  else if (dn){ const i=+dn.dataset.ldown; if(i<lives.length-1){ [lives[i+1],lives[i]]=[lives[i],lives[i+1]]; renderLives(); } }
+  else if (del){ lives.splice(+del.dataset.ldel,1); renderLives(); }
+});
+
+async function resolveLive(url){
+  const r = await fetch("/api/resolve?url=" + encodeURIComponent(url));
+  const d = await r.json();
+  if (!r.ok || (!d.channelId && !d.videoId)) return { error: d.error || "No se pudo resolver" };
+  return d;
+}
+$("liveResolveBtn").onclick = async () => {
+  const url = $("liveUrl").value.trim();
+  if (!url) return;
+  toast("Resolviendo…", true);
+  try {
+    const d = await resolveLive(url);
+    if (d.error){ toast(d.error, false); return; }
+    pendingLive = d.channelId ? { channelId: d.channelId } : { videoId: d.videoId };
+    if (d.title && !$("liveTitle").value) $("liveTitle").value = d.title;
+    toast("Resuelto: " + (d.channelId || d.videoId), true);
+  } catch { toast("Error de red", false); }
+};
+$("liveAddBtn").onclick = async () => {
+  const url = $("liveUrl").value.trim();
+  if (!pendingLive && url){   // permitir agregar sin resolver: intento rápido
+    try {
+      const d = await resolveLive(url);
+      if (!d.error){
+        pendingLive = d.channelId ? { channelId: d.channelId } : { videoId: d.videoId };
+        if (d.title && !$("liveTitle").value) $("liveTitle").value = d.title;
+      }
+    } catch {}
+  }
+  if (!pendingLive){ toast("Resuelve una URL válida primero", false); return; }
+  lives.push({ ...pendingLive, title: $("liveTitle").value.trim() });
+  pendingLive = null; $("liveUrl").value = ""; $("liveTitle").value = "";
+  renderLives();
+  toast("Agregado a en vivo", true);
+};
+
 /* ---- guardar ---- */
 $("saveBtn").onclick = async () => {
   const pwd = $("pwd").value;
@@ -239,13 +338,13 @@ $("saveBtn").onclick = async () => {
     const r = await fetch("/api/wall", {
       method:"POST",
       headers:{ "Content-Type":"application/json", "Authorization":"Bearer "+pwd },
-      body: JSON.stringify({ items })
+      body: JSON.stringify({ items, lives })
     });
     const d = await r.json();
     if (r.status===401){ toast("Contraseña incorrecta", false); return; }
     if (!r.ok){ toast(d.error || "Error al guardar", false); return; }
     sessionStorage.setItem("wall_pwd", pwd);
-    toast(`Guardado · ${d.count} videos. El wall se actualiza en segundos.`, true);
+    toast(`Guardado · ${d.count} videos · ${d.lives ?? 0} en vivo. El home se actualiza en segundos.`, true);
   } catch { toast("Error de red", false); }
 };
 
@@ -255,8 +354,12 @@ async function load(){
     const r = await fetch("/api/wall", { headers:{Accept:"application/json"} });
     const d = await r.json();
     items = Array.isArray(d.items) ? d.items.map(x=>({type:x.type,videoId:x.videoId,title:x.title||""})) : [];
-  } catch { items = []; }
+    lives = Array.isArray(d.lives) ? d.lives.map(x=>(
+      x.channelId ? {channelId:x.channelId, title:x.title||""} : {videoId:x.videoId, title:x.title||""}
+    )) : [];
+  } catch { items = []; lives = []; }
   render();
+  renderLives();
 }
 $("reloadBtn").onclick = load;
 load();
