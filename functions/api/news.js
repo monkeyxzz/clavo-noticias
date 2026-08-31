@@ -123,11 +123,20 @@ function extractImage(block) {
     block.match(/<media:content[^>]+url=["']([^"']+)["']/i) ||
     block.match(/<media:thumbnail[^>]+url=["']([^"']+)["']/i) ||
     block.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/i);
-  if (m) return decodeEntities(m[1]);
+  if (m) return normalizeImageUrl(decodeEntities(m[1]));
   const content =
     tag(block, "content:encoded") || tag(block, "description") || "";
   const img = content.match(/<img[^>]+src=["']([^"']+)["']/i);
-  return img ? decodeEntities(img[1]) : null;
+  return img ? normalizeImageUrl(decodeEntities(img[1])) : null;
+}
+
+/* solo URLs http(s) absolutas; "//host/x" → https. Lo demás se descarta. */
+function normalizeImageUrl(url) {
+  if (!url) return null;
+  url = url.trim();
+  if (url.startsWith("//")) url = "https:" + url;
+  if (!/^https?:\/\//i.test(url)) return null;
+  return url;
 }
 
 /* decodifica entidades HTML básicas + numéricas */

@@ -263,7 +263,7 @@ function renderNews(items) {
   }
   newsGrid.innerHTML = items.map((it) => {
     const thumb = it.image
-      ? `<img src="${esc(it.image)}" alt="" loading="lazy"
+      ? `<img src="/api/img?u=${encodeURIComponent(it.image)}" alt="" loading="lazy"
               onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph',textContent:'CLAVO'}))" />`
       : `<div class="ph">CLAVO</div>`;
     return `<a class="card" href="${esc(it.url)}" target="_blank" rel="noopener">
